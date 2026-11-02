@@ -1,6 +1,5 @@
 import * as Joi from 'joi';
 import { AppEnv } from '../shared/enums/app-env.enum';
-import { SMS_SENDER_ID } from '../shared/constants/constants';
 import {
   SMS_DEFAULT_ACTIVE_PROVIDER,
   SMS_DEFAULT_BROADCAST_ENABLED,
@@ -38,8 +37,10 @@ export const envValidationSchema = Joi.object({
   // ENABLED gardé en STRING ('true'/'false') : les providers le lisent en string.
   LETEXTO_API_KEY: Joi.string().allow('').default(''),
   LETEXTO_BASE_URL: Joi.string().uri().default('https://apis.letexto.com/v1'),
-  // Sender unique validé chez les DEUX fournisseurs (2026-08-19). Avant : 'SG-CI'.
-  LETEXTO_SENDER: Joi.string().default(SMS_SENDER_ID),
+  // IGNORÉ depuis le 2026-09-30 : l'expéditeur est FIXÉ à « SOKA CI » (`sms/expediteur-unique.ts`).
+  // Toléré sans contrainte pour qu'un `.env` ancien ne bloque pas le démarrage (un avertissement
+  // est journalisé s'il porte autre chose, ex. l'ancien « SG-CI »).
+  LETEXTO_SENDER: Joi.string().allow('').optional(),
   LETEXTO_ENABLED: Joi.string().valid('true', 'false').default('false'),
   LETEXTO_TIMEOUT_MS: Joi.number().default(8000),
 
@@ -48,9 +49,9 @@ export const envValidationSchema = Joi.object({
   // `Authorization: Bearer <token>` (cf. providers/smspro-sms.provider.ts).
   SMSPRO_API_TOKEN: Joi.string().allow('').default(''),
   SMSPRO_BASE_URL: Joi.string().uri().default('https://app.smspro.africa/api/v3'),
-  // Expéditeur : 11 caractères max, et il DOIT être approuvé côté SMSPro.
-  // Même sender que LeTexto depuis le 2026-08-19 (avant : 'SGBNDCI').
-  SMSPRO_SENDER_ID: Joi.string().max(11).default(SMS_SENDER_ID),
+  // IGNORÉ depuis le 2026-09-30, comme LETEXTO_SENDER : l'expéditeur est « SOKA CI » (approuvé
+  // côté SMSPro). Toléré sans contrainte (avant : l'ancien 'SGBNDCI').
+  SMSPRO_SENDER_ID: Joi.string().allow('').optional(),
   SMSPRO_ENABLED: Joi.string().valid('true', 'false').default('false'),
   SMSPRO_TIMEOUT_MS: Joi.number().default(8000),
 

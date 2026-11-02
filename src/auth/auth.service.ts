@@ -845,10 +845,9 @@ export class AuthService {
    *
    * ⚠️ Le sender ID vient de `SMS_SENDER_ID` (`shared/constants`), défini **une seule fois**
    * pour toute l'API - un littéral recopié ici est exactement ce qui a laissé partir des SMS
-   * annonçant « SOKA : … » sous l'expéditeur « SOKA CI ». Reste que l'expéditeur réellement
-   * posé sur l'envoi vient du `.env` de chaque fournisseur (`LETEXTO_SENDER`,
-   * `SMSPRO_SENDER_ID`, qui retombent sur cette même constante s'ils manquent) : les changer
-   * en base ou en `.env` sans changer la constante ferait diverger le texte de l'expéditeur.
+   * annonçant « SOKA : … » sous l'expéditeur « SOKA CI ». L'expéditeur réellement posé sur
+   * l'envoi est cette MÊME constante depuis le 2026-09-30 (`sms/expediteur-unique.ts`) : le
+   * `.env` ne le commande plus - il faisait encore partir des SMS en « SG-CI ».
    */
   private static passwordSmsMessage(password: string): string {
     return `${SMS_SENDER_ID} : votre nouveau mot de passe est ${password}. Connectez-vous avec ce mot de passe.`;

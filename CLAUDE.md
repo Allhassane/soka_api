@@ -753,14 +753,18 @@ services) : abonnements et dons.
   passe.` » - texte **unique**, servi par `AuthService.passwordSmsMessage()` aux **deux** portes
   d'entrée (1re connexion **et** mot de passe oublié), qui divergeaient d'un mot jusque-là.
   🔑 **Le littéral n'existe QU'À UN ENDROIT : `SMS_SENDER_ID` (`src/shared/constants/constants.ts`)**
-  - depuis le 2026-08-20. Y retombent `LETEXTO_SENDER`, `SMSPRO_SENDER_ID` **et** `TEXTO_SENDER`
-  (notifications Journal) quand la variable `.env` manque, ainsi que les défauts Joi de
-  `env.validation.ts`, le message de test de l'écran Paramètres et `passwordSmsMessage()`.
-  **Ne jamais recopier « SOKA CI » ailleurs** : importer la constante.
-  ⚠️ Reste que **l'expéditeur réellement posé sur l'envoi vient du `.env`** de chaque fournisseur :
-  le changer là sans changer la constante fait de nouveau diverger le texte et l'expéditeur. Le
-  sender vit dans le `.env`, pas en base - le modifier **exige un redéploiement**, contrairement au
-  fournisseur actif et à la diffusion.
+  - depuis le 2026-08-20 ; le message de test de l'écran Paramètres et `passwordSmsMessage()` le
+  lisent. **Ne jamais recopier « SOKA CI » ailleurs** : importer la constante.
+  🚨 **Depuis le 2026-09-30, l'expéditeur n'est PLUS réglable par le `.env`** : les trois
+  fournisseurs (LeTexto, SMSPro, TextO du Journal) passent par `sms/expediteur-unique.ts`, qui rend
+  TOUJOURS `SMS_SENDER_ID`. Motif : des SMS partaient encore en **« SG-CI »** - l'ancien sender est
+  toujours **VALIDÉ** sur le compte LeTexto (avec SGBNDCI, GENETRIX, CIHOSTLAB, BCORP), et une
+  variable restée à l'ancienne valeur suffisait à le réintroduire en silence. `LETEXTO_SENDER`,
+  `SMSPRO_SENDER_ID`, `TEXTO_SENDER` sont **ignorées** (tolérées par Joi pour ne pas bloquer le
+  démarrage) ; si l'une porte autre chose, un `WARN [SMS] … IGNORÉ` est journalisé au démarrage -
+  `pm2 logs soka-api | grep IGNORÉ` dit donc si la prod en portait une. Même règle dans la console
+  d'assistance (`assistance/src/lib/sms.ts`) et dans les outils manuels `sms-api/` et `sendsms/`
+  de la racine. Un test verrouille chaque fournisseur (`sms/expediteur-unique.spec.ts`).
   🚨 **Le piège s'est réalisé** : la correction du 2026-08-19 a été commitée **sans
   `auth.service.ts`** (commit `0868ec8`, 6 fichiers `sms/` seulement) - la production a donc
   continué à envoyer « **SOKA** : votre mot de passe … » sous l'expéditeur « SOKA CI » pendant que
@@ -806,8 +810,8 @@ services) : abonnements et dons.
 - **📱 Transport SMSPro = `/api/v3` + `Authorization: Bearer`.** Le compte accepte aussi
   l'ancien `/api/http` avec `api_token` dans le corps ou en query (vérifié : les deux répondent
   200 sur `/balance`), mais c'est le Bearer qui est validé **envoi compris**, et un token en
-  query finit dans les journaux d'accès du proxy. `SMSPRO_SENDER_ID` : **11 caractères max** et
-  **doit être approuvé** côté SMSPro (**`SOKA CI`** depuis le 2026-08-19 ; avant : `SGBNDCI`) - un
+  query finit dans les journaux d'accès du proxy. Expéditeur : **11 caractères max** et **approuvé**
+  côté SMSPro - c'est « SOKA CI », fixé dans le code (cf. l'entrée « UN SEUL sender ID ») ; un
   sender non approuvé donne un `422`. Un HTTP **200 peut porter `{status:'error'}`** : toujours relire l'enveloppe.
   Normalisation : `225` + les 10 chiffres locaux **en conservant le `0`** (`0749326623` →
   `2250749326623`) - retirer le `0` fait rejeter le SMS.

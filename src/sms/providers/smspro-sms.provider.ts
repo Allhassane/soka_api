@@ -10,7 +10,7 @@ import type {
   ProviderBalance,
 } from '../interfaces/managed-sms-provider.interface';
 import { SMS_PROVIDER_SMSPRO } from '../sms.constants';
-import { SMS_SENDER_ID } from 'src/shared/constants/constants';
+import { expediteurUnique } from '../expediteur-unique';
 
 /**
  * Adaptateur SMSPro Africa - API v3 (app.smspro.africa/api/v3) - transport pur.
@@ -27,10 +27,9 @@ import { SMS_SENDER_ID } from 'src/shared/constants/constants';
  * compris** (mini-projet `sendsms/`), et parce qu'un token en query string finit
  * dans les journaux d'accès du proxy - ce que faisait encore `getBalance()`.
  *
- * `.env` : SMSPRO_API_TOKEN, SMSPRO_BASE_URL (défaut .../api/v3),
- * SMSPRO_SENDER_ID (défaut « SOKA CI » depuis le 2026-08-19 - avant : `SGBNDCI` ;
- * 11 caractères max, DOIT être approuvé côté SMSPro), SMSPRO_ENABLED ('true' =
- * envoi réel autorisé), SMSPRO_TIMEOUT_MS.
+ * `.env` : SMSPRO_API_TOKEN, SMSPRO_BASE_URL (défaut .../api/v3), SMSPRO_ENABLED ('true' =
+ * envoi réel autorisé), SMSPRO_TIMEOUT_MS. ⚠️ L'expéditeur est TOUJOURS « SOKA CI » (approuvé
+ * côté SMSPro) : `SMSPRO_SENDER_ID` est ignoré depuis le 2026-09-30.
  */
 @Injectable()
 export class SmspproSmsProvider implements ManagedSmsProvider {
@@ -43,8 +42,8 @@ export class SmspproSmsProvider implements ManagedSmsProvider {
 
   constructor(private readonly config: ConfigService) {
     this.token = (this.config.get<string>('SMSPRO_API_TOKEN') ?? '').trim();
-    // Défaut aligné sur le sender unique validé chez les deux fournisseurs.
-    this.senderId = this.config.get<string>('SMSPRO_SENDER_ID') ?? SMS_SENDER_ID;
+    // « SOKA CI », quoi que dise `SMSPRO_SENDER_ID` (cf. `expediteurUnique`).
+    this.senderId = expediteurUnique(this.config, 'SMSPRO_SENDER_ID', this.logger);
     this.enabled =
       (this.config.get<string>('SMSPRO_ENABLED') ?? 'false').toLowerCase() ===
       'true';

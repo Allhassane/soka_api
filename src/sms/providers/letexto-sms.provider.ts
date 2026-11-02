@@ -10,7 +10,7 @@ import type {
   ProviderBalance,
 } from '../interfaces/managed-sms-provider.interface';
 import { SMS_PROVIDER_LETEXTO } from '../sms.constants';
-import { SMS_SENDER_ID } from 'src/shared/constants/constants';
+import { expediteurUnique } from '../expediteur-unique';
 
 /**
  * Adaptateur LeTexto (apis.letexto.com/v1) - transport pur.
@@ -20,9 +20,9 @@ import { SMS_SENDER_ID } from 'src/shared/constants/constants';
  * PAS : `send()` fait l'appel réel ; c'est `canSend()` (lu par le dispatcher) qui
  * dit s'il faut l'appeler.
  *
- * `.env` : LETEXTO_API_KEY, LETEXTO_BASE_URL, LETEXTO_SENDER (défaut « SOKA CI »,
- * validé chez LeTexto ET SMSPro depuis le 2026-08-19 - avant : `SG-CI`),
- * LETEXTO_ENABLED ('true' = envoi réel autorisé), LETEXTO_TIMEOUT_MS.
+ * `.env` : LETEXTO_API_KEY, LETEXTO_BASE_URL, LETEXTO_ENABLED ('true' = envoi réel autorisé),
+ * LETEXTO_TIMEOUT_MS. ⚠️ L'expéditeur est TOUJOURS « SOKA CI » : `LETEXTO_SENDER` est ignoré
+ * depuis le 2026-09-30 (il faisait encore partir des SMS en « SG-CI »).
  */
 @Injectable()
 export class LetextoSmsProvider implements ManagedSmsProvider {
@@ -39,8 +39,9 @@ export class LetextoSmsProvider implements ManagedSmsProvider {
     this.baseUrl =
       this.config.get<string>('LETEXTO_BASE_URL') ??
       'https://apis.letexto.com/v1';
-    // Défaut aligné sur le sender unique validé chez les deux fournisseurs.
-    this.sender = this.config.get<string>('LETEXTO_SENDER') ?? SMS_SENDER_ID;
+    // « SOKA CI », quoi que dise `LETEXTO_SENDER` : un ancien « SG-CI » y faisait encore partir
+    // des SMS sous l'ancien nom (cf. `expediteurUnique`).
+    this.sender = expediteurUnique(this.config, 'LETEXTO_SENDER', this.logger);
     this.enabled =
       (this.config.get<string>('LETEXTO_ENABLED') ?? 'false').toLowerCase() ===
       'true';
