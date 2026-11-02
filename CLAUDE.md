@@ -261,6 +261,12 @@ services) : abonnements et dons.
   `amount` - une ligne à 30 000 pour 2 unités est un abonnement à 15 000, et une ligne à 15 000
   pour 150 unités est un abonnement à 100. Filtrer sur `amount` se trompe **dans les deux sens**.
   Modèle à copier : `seeds/seed-merge-subscription-campaigns.ts`.
+  **Même règle pour les Zaimu** : `payments.source_uuid` = `donate_payments.donate_uuid` (la
+  campagne), deux écritures dans une transaction. Modèle qui traite les deux types à la fois, avec
+  ses règles testées à part : `seeds/seed-merge-archived-campaigns.ts` +
+  `merge-archived-campaigns.lib.ts` (rapatriement du 2026-10-28). ⚠️ Le phénomène s'est reproduit le
+  30/09 (doublons de la campagne principale ET du Zaimu principal, de vrais paiements dessus) :
+  rien n'empêche de créer une campagne en double.
 
 - **🚨 `subscription_payments.status` PEUT MENTIR : la vérité de l'argent est dans `payments`**
   (relevé le 2026-08-04 sur `soka_db`). **23 lignes sont `pending` alors que le paiement lié est
