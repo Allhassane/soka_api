@@ -534,6 +534,13 @@ services) : abonnements et dons.
     d'une même chaîne, le sous-arbre du plus haut contient ceux des autres.
   - Côté contrôleur, lire le périmètre avec **`allowedRootUuidsFromJwt(req.user)`** - jamais
     `responsibilities[0].structure.uuid` (ignore les comités, et l'ordre du tableau est indéterminé).
+  - 🚨 **Ni `compute()` ni `allowedRootUuidsFromJwt()` ne connaissent `is_admin`** : pour un admin
+    qui porte une responsabilité, ils rendent la racine de SA responsabilité (un admin sans
+    responsabilité : sa propre structure). **Tout consommateur teste `is_admin` d'abord.** Un admin
+    n'a pas de périmètre : les écrans « mes membres » de `StructureTreeService` (liste, accueil,
+    export des membres, export par catégorie) partent alors de **`racineOrganisation()`** - défaut
+    corrigé le 2026-11-01, un admin responsable de région n'y voyait que sa région (1 543 membres
+    sur 8 325). Verrouillé par `structure/admin-racine-organisation.spec.ts`.
 
 - **🗂️ Catalogue des permissions : `src/permission/permission-catalog.ts`** (REFONDU le 2026-08-01,
   c'est désormais LA source de vérité - le `.md` fonctionnel décrit l'ancien monde). **28 modules /

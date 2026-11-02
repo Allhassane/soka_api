@@ -134,6 +134,8 @@ export class StructureController {
       // Racine du périmètre issue du token : couvre responsabilités ET comités.
       // (Avant : `responsibilities[0].structure.uuid`, qui ignorait les comités ET dépendait
       // de l'ordre indéterminé du tableau quand le membre porte plusieurs responsabilités.)
+      // Un administrateur n'est pas borné à cette racine : le service part alors de celle de
+      // l'organisation, quelle que soit sa responsabilité (`buildPerimeter(req)` ci-dessous).
       return this.structureTreeService.getMembersWithTreeByConnectedUser(
         user.member_uuid,
         allowedRootUuidsFromJwt(user)[0],
@@ -146,7 +148,8 @@ export class StructureController {
           department_uuid,
           division_uuid,
           structure_uuid,
-        }
+        },
+        this.buildPerimeter(req),
       );
     }
 

@@ -1,6 +1,6 @@
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException, Inject, forwardRef } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { In, Repository } from 'typeorm';
+import { In, IsNull, Repository } from 'typeorm';
 import { StructureEntity } from './entities/structure.entity';
 import { MemberEntity } from '../members/entities/member.entity';
 import { LevelEntity } from '../level/entities/level.entity';
@@ -1066,7 +1066,8 @@ export class StructureTreeService {
   async getMembersWithTreeByConnectedUser(
     memberUuid: string | null,
     structureUuid: string | null,
-    paginationParams?: PaginationMemberParams
+    paginationParams?: PaginationMemberParams,
+    perimeter?: { isAdmin?: boolean; allowedRootUuids?: string[] },
   ): Promise<{
     members: any[];
     pagination: {
@@ -1094,7 +1095,12 @@ export class StructureTreeService {
 
     // Utilisateur sans responsabilité (pas de structure de scope dans le JWT) :
     // on retombe sur la structure propre du membre.
-    const effectiveStructureUuid = structureUuid ?? member.structure_uuid;
+    // 🚨 Un administrateur part de la racine de l'organisation, quelle que soit sa
+    // responsabilité (cf. `racineOrganisation`).
+    const effectiveStructureUuid =
+      perimeter?.isAdmin === true
+        ? await this.racineOrganisation()
+        : structureUuid ?? member.structure_uuid;
     if (!effectiveStructureUuid) {
       throw new NotFoundException('Structure du membre non trouvée');
     }
@@ -1815,6 +1821,31 @@ export class StructureTreeService {
   /**
    * Récupère récursivement tous les UUIDs des sous-structures
    */
+  /**
+   * Racine de l'organisation : la structure vivante SANS PARENT (le palier NATIONAL - une seule
+   * en base au 2026-11-01, sur 3 802 structures). `parent_uuid` vide compte comme absent, comme
+   * dans `getAllSubStructureUuids`.
+   *
+   * 🚨 C'est la structure de DÉPART d'un ADMINISTRATEUR (`is_admin`) sur les écrans « mes
+   * membres » - liste, accueil, export des membres, export par catégorie -, QUELLE QUE SOIT sa
+   * responsabilité : un admin n'a pas de périmètre. Jusqu'au 2026-11-01 ces écrans partaient de
+   * sa responsabilité comme pour un responsable : un admin responsable de région ne voyait que sa
+   * région (1 543 membres sur 8 325), un admin responsable de chapitre 67, et une structure
+   * choisie hors de sa région était ignorée par la liste. Il voit désormais ce que voit un
+   * responsable national. Statistiques, arbre, paiements et transferts traitaient déjà l'admin
+   * comme non contraint. Verrouillé par `admin-racine-organisation.spec.ts`.
+   */
+  private async racineOrganisation(): Promise<string> {
+    const [racine] = await this.structureRepository.find({
+      select: ['uuid'],
+      where: [{ parent_uuid: IsNull() }, { parent_uuid: '' }],
+      order: { id: 'ASC' },
+      take: 1,
+    });
+    if (!racine) throw new NotFoundException("Racine de l'organisation introuvable");
+    return racine.uuid;
+  }
+
   public async getAllSubStructureUuids(structureUuid: string): Promise<string[]> {
     // ⚠ Anciennement récursif (1 requête SQL par nœud, en série) → des MILLIERS de
     // requêtes pour un palier haut (~3600 structures) → 60 s+ et timeout passerelle.
@@ -2071,8 +2102,12 @@ export class StructureTreeService {
     }
 
     // Utilisateur sans responsabilité : repli sur la structure propre du membre.
+    // 🚨 Un administrateur part de la racine de l'organisation, quelle que soit sa
+    // responsabilité (cf. `racineOrganisation`) : chiffres ET filtres proposés couvrent tout.
     const memberStructureUuid =
-      responsibility_structure_uuid ?? member.structure_uuid;
+      perimeter?.isAdmin === true
+        ? await this.racineOrganisation()
+        : responsibility_structure_uuid ?? member.structure_uuid;
     if (!memberStructureUuid) {
       throw new NotFoundException('Structure du membre non trouvée');
     }
@@ -2450,6 +2485,10 @@ export class StructureTreeService {
     user_uuid: string,
     perimeter?: { isAdmin?: boolean; allowedRootUuids?: string[] },
   ) {
+    // 🚨 Un administrateur exporte depuis la racine de l'organisation, quelle que soit sa
+    // responsabilité (cf. `racineOrganisation`) - le contrôleur passe `responsibilities[0]`.
+    if (perimeter?.isAdmin === true) structure_uuid = await this.racineOrganisation();
+
     // Contrôle d'autorisation AVANT la création du job (le traitement réel tourne en
     // arrière-plan via setImmediate : impossible d'y renvoyer un 403). On résout donc
     // ici la structure cible - même logique que le traitement asynchrone ci-dessous.
@@ -3794,7 +3833,12 @@ export class StructureTreeService {
     // catégorie était INUTILISABLE pour ces responsables - même avec un filtre fourni. Ce
     // repli aligne l'export sur getMemberStatsByConnectedUser (le tableau de bord) : on scope
     // donc toujours à une structure réelle, jamais à « tous les membres ».
-    let targetStructureUuid = responsibility_structure_uuid ?? member.structure_uuid;
+    // 🚨 Exception : un administrateur part de la racine de l'organisation, quelle que soit sa
+    // responsabilité (cf. `racineOrganisation`).
+    let targetStructureUuid =
+      perimeter?.isAdmin === true
+        ? await this.racineOrganisation()
+        : responsibility_structure_uuid ?? member.structure_uuid;
 
     if (filters?.sous_groupe_uuid) {
       targetStructureUuid = filters.sous_groupe_uuid;
