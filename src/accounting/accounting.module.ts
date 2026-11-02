@@ -13,7 +13,11 @@ import { AccountingStatsController } from './accounting-stats.controller';
 import { AccountingService } from './accounting.service';
 import { AccHubSnapshotEntity } from './entities/acc-hub-snapshot.entity';
 import { AccHubSnapshotLineEntity } from './entities/acc-hub-snapshot-line.entity';
+import { AccFundWithdrawalEntity } from './entities/acc-fund-withdrawal.entity';
 import { AccountingWithdrawalsController } from './accounting-withdrawals.controller';
+import { AccountingFundWithdrawalsController } from './accounting-fund-withdrawals.controller';
+import { AccountingFundWithdrawalsService } from './accounting-fund-withdrawals.service';
+import { User } from 'src/users/entities/user.entity';
 
 /**
  * Module Comptabilité - concordance « Solde HUB2 = Solde App » + tableau de bord.
@@ -23,7 +27,11 @@ import { AccountingWithdrawalsController } from './accounting-withdrawals.contro
  * ces tables : il n'a le droit d'écrire que dans ses propres tables `acc_*`. Le jour où
  * quelqu'un voudra « corriger » un paiement depuis cet écran, c'est cette règle qu'il faudra
  * discuter, pas contourner. `StructureEntity` l'est au même titre : le filtre « Structure » du
- * bloc de lignes n'en lit que les noms.
+ * bloc de lignes n'en lit que les noms. `User` aussi : les retraits de fonds n'en lisent que le
+ * nom de leur auteur.
+ *
+ * Les **retraits de fonds** (`acc_fund_withdrawals`) sont le registre interne du comptable, sans
+ * lien avec HUB2 : à ne pas confondre avec le « Compte de retrait », lu chez HUB2.
  *
  * `HubService` vient de `PaymentModule` (qui l'exporte) plutôt que d'être réinstancié : un second
  * client du guichet finirait par diverger sur le timeout, la clé et l'URL.
@@ -38,10 +46,12 @@ import { AccountingWithdrawalsController } from './accounting-withdrawals.contro
     TypeOrmModule.forFeature([
       AccHubSnapshotEntity,
       AccHubSnapshotLineEntity,
+      AccFundWithdrawalEntity,
       PaymentEntity,
       SubscriptionEntity,
       DonateEntity,
       StructureEntity,
+      User,
     ]),
     PaymentModule,
     // Le suivi des jobs d'export appartient au module qui possède `export_jobs`.
@@ -52,8 +62,9 @@ import { AccountingWithdrawalsController } from './accounting-withdrawals.contro
     AccountingStatsController,
     AccountingExportController,
     AccountingWithdrawalsController,
+    AccountingFundWithdrawalsController,
   ],
-  providers: [AccountingService, AccountingExportService],
+  providers: [AccountingService, AccountingExportService, AccountingFundWithdrawalsService],
   exports: [AccountingService],
 })
 export class AccountingModule {}

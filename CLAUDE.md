@@ -1090,6 +1090,28 @@ services) : abonnements et dons.
   - Les **virements** vers la banque (`GET /transfers`, frais de 5 % prélevés sur le compte de
     transfert) ne touchent pas la collecte : ils n'entrent pas dans ce décompte.
 
+- **💵 Retraits de fonds : le registre INTERNE du comptable, sans aucun lien avec HUB2**
+  (2026-10-26, `accounting/accounting-fund-withdrawals.*`, table `acc_fund_withdrawals`). À ne pas
+  confondre avec le « Compte de retrait » ci-dessus : ici le comptable INSCRIT chaque retrait sur le
+  montant total disponible, l'application trace qui / quand / quoi, et le web en tire une fiche PDF.
+  `GET` / `POST /accounting/fund-withdrawals`, permission unique du module.
+  - **disponible = `computeAppSide().gross` - commission (`tauxCommissionHub2()`) - Σ retraits
+    inscrits** - le même net que `overview().app.net`. Ce registre n'entre PAS dans le décompte du
+    solde HUB2, et le décompte n'y entre pas : ne pas les brancher l'un sur l'autre.
+  - 🚨 **Une ligne écrite est définitive** : aucune route de modification ni de suppression, un test
+    verrouille que le contrôleur ne sert que `GET` et `POST`.
+  - 🚨 **Les retraits passent un par un** : verrou nommé MySQL `GET_LOCK('soka:acc_fund_withdrawals')`
+    sur une connexion DÉDIÉE (`createQueryRunner`), pris AVANT de lire les retraits inscrits et rendu
+    APRÈS l'écriture. Rendu avant, deux comptables liraient le même disponible et passeraient tous
+    les deux (vérifié : 5 retraits simultanés de 30 % du disponible → 3 acceptés, 2 refusés). Un
+    `GET_LOCK` vaut pour tout le serveur MySQL : nom préfixé. Un échec de `RELEASE_LOCK` APRÈS
+    l'écriture est journalisé, pas remonté : annoncer une erreur ferait refaire le retrait.
+  - « Qui » = `users` du connecté (nom figé sur la ligne, écrit « NOM Prénom » comme l'en-tête du
+    web - `formatDisplayName` -, téléphone à défaut de nom) ; « Quand » =
+    `created_at` posé par la base ; `available_before` est figé au moment du retrait (le net grandit
+    avec chaque paiement, la fiche doit rester celle du jour). N° de fiche = `RF-` + `sequence_no`
+    (UNIQUE), attribué sous le verrou.
+
 - **🧾 Module Contrôle (`src/controle/`, 2026-09-27) : cohérence paiements collectés / abonnés /
   journaux d'une campagne d'abonnement.** `GET /controle/abonnements?campaign_uuid=` (défaut : la
   campagne `started` la plus récente ; inconnue → 404 `CAMPAGNE_INCONNUE`) et
