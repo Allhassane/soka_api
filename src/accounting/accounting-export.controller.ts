@@ -5,6 +5,7 @@ import { JwtAuthGuard } from 'src/auth/guards/auth.guard';
 import { PermissionsGuard } from 'src/auth/guards/permissions.guard';
 import { RequirePermissions } from 'src/auth/decorators/require-permissions.decorator';
 import { AccountingExportService } from './accounting-export.service';
+import { AccountingSubscribersExportService } from './accounting-subscribers-export.service';
 import { COMPTABILITE } from './accounting.helpers';
 
 /**
@@ -27,7 +28,35 @@ import { COMPTABILITE } from './accounting.helpers';
 @Controller('accounting/exports')
 @UseGuards(JwtAuthGuard, PermissionsGuard)
 export class AccountingExportController {
-  constructor(private readonly exports: AccountingExportService) {}
+  constructor(
+    private readonly exports: AccountingExportService,
+    private readonly abonnes: AccountingSubscribersExportService,
+  ) {}
+
+  /**
+   * « Exporter les abonnés » : le classeur des bénéficiaires d'une campagne d'abonnement, une
+   * feuille par palier. ⚠️ Synchrone (pas de job, aucune ligne `export_jobs`) : le fichier est
+   * borné à une ligne par abonné et par palier - cf. `AccountingSubscribersExportService`.
+   */
+  @Get('subscribers')
+  @RequirePermissions(COMPTABILITE)
+  @ApiOperation({
+    summary: 'Télécharger les abonnés d’une campagne, une feuille par palier',
+    description:
+      'Paiements réussis de la campagne (ceux de la tuile « Paiement réussi ») ; une ligne par ' +
+      'bénéficiaire distinct, nombre d’abonnements = somme des quantités.',
+  })
+  @ApiQuery({ name: 'campaign_uuid', required: true })
+  async exporterAbonnes(
+    @Query('campaign_uuid') campaign: string | undefined,
+    @Res() res: Response,
+  ) {
+    const { buffer, filename, mimeType } = await this.abonnes.exporter(campaign);
+    res.setHeader('Content-Type', mimeType);
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    res.setHeader('Access-Control-Expose-Headers', 'Content-Disposition');
+    res.send(buffer);
+  }
 
   @Get('payments')
   @RequirePermissions(COMPTABILITE)

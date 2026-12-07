@@ -18,6 +18,8 @@ import { AccountingWithdrawalsController } from './accounting-withdrawals.contro
 import { AccountingFundWithdrawalsController } from './accounting-fund-withdrawals.controller';
 import { AccountingFundWithdrawalsService } from './accounting-fund-withdrawals.service';
 import { User } from 'src/users/entities/user.entity';
+import { LevelEntity } from 'src/level/entities/level.entity';
+import { AccountingSubscribersExportService } from './accounting-subscribers-export.service';
 
 /**
  * Module Comptabilité - concordance « Solde HUB2 = Solde App » + tableau de bord.
@@ -27,7 +29,7 @@ import { User } from 'src/users/entities/user.entity';
  * ces tables : il n'a le droit d'écrire que dans ses propres tables `acc_*`. Le jour où
  * quelqu'un voudra « corriger » un paiement depuis cet écran, c'est cette règle qu'il faudra
  * discuter, pas contourner. `StructureEntity` l'est au même titre : le filtre « Structure » du
- * bloc de lignes n'en lit que les noms. `User` aussi : les retraits de fonds n'en lisent que le
+ * bloc de lignes n'en lit que les noms (et, avec `LevelEntity`, l'export « abonnés par palier »). `User` aussi : les retraits de fonds n'en lisent que le
  * nom de leur auteur.
  *
  * Les **retraits de fonds** (`acc_fund_withdrawals`) sont le registre interne du comptable, sans
@@ -51,6 +53,7 @@ import { User } from 'src/users/entities/user.entity';
       SubscriptionEntity,
       DonateEntity,
       StructureEntity,
+      LevelEntity,
       User,
     ]),
     PaymentModule,
@@ -64,7 +67,12 @@ import { User } from 'src/users/entities/user.entity';
     AccountingWithdrawalsController,
     AccountingFundWithdrawalsController,
   ],
-  providers: [AccountingService, AccountingExportService, AccountingFundWithdrawalsService],
+  providers: [
+    AccountingService,
+    AccountingExportService,
+    AccountingFundWithdrawalsService,
+    AccountingSubscribersExportService,
+  ],
   exports: [AccountingService],
 })
 export class AccountingModule {}

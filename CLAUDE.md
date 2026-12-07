@@ -1070,6 +1070,23 @@ services) : abonnements et dons.
     **partagés** par l'écran et l'export : deux définitions du mot « échoué » feraient diverger le
     fichier et le chiffre affiché, et personne ne s'en apercevrait avant de compter à la main.
 
+- **📑 « Exporter les abonnés » (Comptabilité, onglet Abonnements) : `GET /accounting/exports/subscribers?campaign_uuid=`**
+  (2026-12-07, `accounting/accounting-subscribers-{sheet,export.service}.ts`). Classeur des
+  bénéficiaires d'une campagne, **une feuille par palier** (Région → Sous-Groupe, NATIONAL omis) ;
+  sur la feuille d'un palier, une colonne par palier de REGION jusqu'à lui, puis « Nom et prénom du
+  bénéficiaire » et « Nombre d'abonnements » (format arrêté par l'utilisateur). Règles pures et
+  testées dans `construireFeuillesAbonnes`.
+  - Paiements = ceux de la tuile « Paiement réussi » (`appliquerFiltresPaiementsCompta`, `paid`) ;
+    1 ligne = 1 bénéficiaire distinct, nombre = Σ quantités ⇒ total = journaux du module Contrôle.
+  - ⚠️ Un bénéficiaire rattaché AU-DESSUS d'un palier n'apparaît pas sur sa feuille : les totaux des
+    feuilles basses sont plus petits (voulu, compté dans `horsPalier`).
+  - Fiches membres lues en SQL direct (une jointure ORM écarterait les fiches supprimées).
+  - ⚠️ **Synchrone, pas un job** (exception assumée à « exports lourds via Bull ») : ≈ 2,4 s pour
+    5 335 abonnés × 7 feuilles. 🚨 Le tri passe par **un `Intl.Collator` créé une fois** :
+    `localeCompare(…, 'fr', options)` par comparaison prenait **12 s** sur ce volume.
+  - Aucune ligne `export_jobs`, aucun téléphone dans le fichier, aucun périmètre de l'utilisateur
+    (toute l'organisation, comme les tuiles).
+
 - **⏱️ « Rafraîchir » de la Comptabilité : son coût suit TOUT l'historique du guichet** (2026-09-26).
   `AccountingService.refreshFromGateway` relit la liste marchande complète et apparie chaque
   tentative, dans la requête HTTP - soumise aux **30 s** du navigateur et du proxy Next. Au 26/09
