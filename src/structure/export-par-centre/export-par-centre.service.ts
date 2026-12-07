@@ -1,4 +1,4 @@
-import { ForbiddenException, Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 import * as ExcelJS from 'exceljs';
@@ -188,20 +188,17 @@ export class ExportParCentreService {
    * Crée le job et lance la génération en arrière-plan (même mécanique que l'export des
    * membres : `setImmediate`, suivi et téléchargement par le module Exports).
    *
-   * @param racines `null` pour un administrateur (toute l'organisation, membres sans structure
-   *   valide compris) ; sinon les racines de son périmètre.
+   * Réservé à l'administrateur (contrôle dans le contrôleur) : toute l'organisation, membres
+   * sans structure valide compris.
    */
-  async lancer(userUuid: string, racines: string[] | null) {
-    if (racines !== null && racines.length === 0) {
-      throw new ForbiddenException("Aucun périmètre : vous n'êtes rattaché à aucune structure");
-    }
+  async lancer(userUuid: string) {
     const job = await this.exportJobService.createJob(
       TYPE_EXPORT_PAR_CENTRE,
-      { racines, toute_organisation: racines === null },
+      { toute_organisation: true },
       userUuid,
     );
     setImmediate(() => {
-      this.traiter(job.uuid, racines).catch(async (error) => {
+      this.traiter(job.uuid).catch(async (error) => {
         this.logger.error(`Export par centre ${job.uuid} : ${error?.message}`, error?.stack);
         await this.exportJobService
           .updateJobStatus(job.uuid, ExportJobStatus.FAILED, error?.message || 'Erreur inconnue')
@@ -215,9 +212,9 @@ export class ExportParCentreService {
     };
   }
 
-  private async traiter(jobUuid: string, racines: string[] | null): Promise<void> {
+  private async traiter(jobUuid: string): Promise<void> {
     await this.exportJobService.updateJobStatus(jobUuid, ExportJobStatus.PROCESSING);
-    const zip = await this.genererArchive(racines, (p) =>
+    const zip = await this.genererArchive(null, (p) =>
       this.exportJobService.updateJobProgress(jobUuid, p),
     );
 

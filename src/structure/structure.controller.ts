@@ -12,6 +12,7 @@ import {
   Req,
   Res,
   Request,
+  ForbiddenException,
 } from '@nestjs/common';
 import { CreateStructureDto } from './dto/create-structure.dto';
 import { StructureService } from './structure.service';
@@ -269,18 +270,19 @@ async queueMembersExport(
 
 // **Export des membres par centre, en un clic** (2026-12-07) : une archive ZIP avec un classeur
 // par centre (`REGION_CENTRE REGIONAL_CENTRE.xlsx`, une feuille par chapitre, toutes les
-// informations du membre, UUID en dernière colonne) et `RECAPITULATIF.xlsx`. Job asynchrone,
-// suivi et téléchargé dans « Mes exports ». Même droit que l'export des membres (même nature de
-// données) ; périmètre : toute l'organisation pour un admin, sinon le sous-arbre de son périmètre.
+// informations du membre, UUID en dernière colonne) et `recapitulatif.xlsx`. Job asynchrone,
+// suivi et téléchargé dans « Mes exports ».
+// 🚨 RÉSERVÉ À L'ADMINISTRATEUR (`is_admin`, décision produit du 2026-12-07) : 403 pour tout autre
+// compte, quelles que soient ses permissions. Le `@RequirePermissions` ne sert qu'au garde-fou
+// `check:permissions` (l'admin le court-circuite) ; la vraie barrière est le test ci-dessous.
 @Post('export/members-by-centre')
 @RequirePermissions('dashboard_exporter_donnees_globales_tableau_bord')
 @ApiOperation({ summary: "Lancer l'export des membres par centre (ZIP : un Excel par centre + récapitulatif)" })
 async queueMembersByCentreExport(@Req() req) {
-  const perimetre = this.buildPerimeter(req);
-  return this.exportParCentreService.lancer(
-    req.user.uuid,
-    perimetre.isAdmin ? null : perimetre.allowedRootUuids,
-  );
+  if (!this.buildPerimeter(req).isAdmin) {
+    throw new ForbiddenException("L'export des membres par centre est réservé à l'administrateur");
+  }
+  return this.exportParCentreService.lancer(req.user.uuid);
 }
 
 // Les routes `async-export/status/:jobId` et `async-exports/download/:jobUuid` de ce contrôleur

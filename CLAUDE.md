@@ -991,13 +991,17 @@ services) : abonnements et dons.
   (`export-async`), pas en synchrone dans la requête HTTP.
 - **📦 Export des membres PAR CENTRE : une archive ZIP, pas un .xlsx** (2026-12-07,
   `structure/export-par-centre/`). `POST /structure/export/members-by-centre` crée un job
-  `members_by_centre` ; l'archive contient un classeur par centre (`REGION_CENTRE REGIONAL_CENTRE.xlsx`,
-  une feuille par chapitre) et `RECAPITULATIF.xlsx`. Règles pures dans `export-par-centre.lib.ts`
-  (testées), lecture + écriture dans le service.
+  `members_by_centre` ; l'archive contient un classeur par centre
+  (`region_centre_regional_centre.xlsx` : vrais noms en minuscules, espaces → `_`, sans
+  parenthèses, doublon → `_2`), une feuille par chapitre, et `recapitulatif.xlsx`. Règles pures
+  dans `export-par-centre.lib.ts` (testées), lecture + écriture dans le service.
+  - 🚨 **Réservé à l'administrateur (`is_admin`)** : le contrôleur répond 403 à tout autre compte,
+    même porteur de la permission (le `@RequirePermissions` n'est là que pour `check:permissions`).
+    Le web n'affiche l'encart qu'à `user.is_admin`.
   - Le téléchargement passe par `/payments/async-exports/download/:id`, dont le type MIME suit
     l'extension (`.zip` → `application/zip`) : un nouvel export non-xlsx doit garder cette règle.
   - 🚨 **Aucun membre ne disparaît** : rattaché au centre → feuille « Rattachés au centre » ; sans
-    centre au-dessus → `SANS_CENTRE.xlsx`. Somme du récapitulatif = membres exportés (testé).
+    centre au-dessus → `sans_centre.xlsx`. Somme du récapitulatif = membres exportés (testé).
   - Colonnes = toutes celles de `members`, en-têtes et formats (`JJ/MM/AAAA`, OUI/NON) du format
     d'import `CANON`, **UUID en dernière colonne** (clé d'une future mise à jour par ré-import) :
     ajouter une colonne à `members` ⇒ l'ajouter ici aussi.

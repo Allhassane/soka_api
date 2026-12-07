@@ -2,9 +2,9 @@
  * **Export des membres par centre - règles pures** (2026-12-07).
  *
  * Un clic produit une archive ZIP :
- * - un classeur par CENTRE, nommé `REGION_CENTRE REGIONAL_CENTRE.xlsx`, avec une feuille par
- *   CHAPITRE du centre ;
- * - un classeur `RECAPITULATIF.xlsx` : une ligne par feuille (structure | total dans
+ * - un classeur par CENTRE, nommé `region_centre_regional_centre.xlsx` (vrais noms en minuscules,
+ *   espaces → `_`, sans parenthèses), avec une feuille par CHAPITRE du centre ;
+ * - un classeur `recapitulatif.xlsx` : une ligne par feuille (structure | total dans
  *   l'application | total final | statut | observation), à remplir sur le terrain.
  *
  * Ce fichier ne touche ni la base ni ExcelJS : il répartit, nomme et met en ligne. Le service
@@ -13,7 +13,7 @@
  * 🚨 Invariant : **aucun membre ne disparaît**. Un membre rattaché directement à un centre va
  * dans la feuille « Rattachés au centre » ; un membre sans centre au-dessus de lui (structure
  * supprimée, absente de l'arbre, ou rattachée au-dessus du palier CENTRE) va dans le classeur
- * `SANS_CENTRE.xlsx`. Somme des lignes du récapitulatif = nombre de membres exportés.
+ * `sans_centre.xlsx`. Somme des lignes du récapitulatif = nombre de membres exportés.
  *
  * 🚨 La hiérarchie est remontée par `parent_uuid` en mémoire, PAS par `structure_closure` (qui ne
  * couvre pas tout l'arbre : des membres y disparaîtraient en silence).
@@ -47,8 +47,8 @@ export const ENTETES_PALIERS: Record<Palier, string> = {
 };
 
 export const LIBELLE_RATTACHES_CENTRE = 'Rattachés au centre';
-export const NOM_FICHIER_SANS_CENTRE = 'SANS_CENTRE.xlsx';
-export const NOM_FICHIER_RECAP = 'RECAPITULATIF.xlsx';
+export const NOM_FICHIER_SANS_CENTRE = 'sans_centre.xlsx';
+export const NOM_FICHIER_RECAP = 'recapitulatif.xlsx';
 export const LIBELLE_SANS_CENTRE = 'Sans centre';
 
 export interface NoeudStructure {
@@ -263,18 +263,23 @@ export function nomFeuille(nom: string, deja: Set<string>): string {
   return candidat;
 }
 
-/** Un morceau de nom de fichier, sans caractère interdit sous Windows. */
+/**
+ * Un morceau de nom de fichier (règle de l'utilisateur, 2026-12-07) : vrai nom en MINUSCULES,
+ * espaces → `_`, sans parenthèses, sans caractère interdit sous Windows. Les accents restent.
+ */
 export function segmentFichier(nom: string | null | undefined): string {
   return (nom ?? '')
-    .replace(/[<>:"/\\|?*\u0000-\u001f]/g, ' ')
-    .replace(/\s+/g, ' ')
+    .toLocaleLowerCase('fr')
+    .replace(/[()\[\]{}<>:"/\\|?*\u0000-\u001f]/g, ' ')
     .trim()
-    .replace(/[. ]+$/g, '');
+    .replace(/\s+/g, '_')
+    .replace(/_+/g, '_')
+    .replace(/^[._]+|[._]+$/g, '');
 }
 
 /**
- * `REGION_CENTRE REGIONAL_CENTRE.xlsx` avec les vrais noms ; unique dans l'archive (`deja` est
- * complété). Un palier absent est simplement omis.
+ * `region_centre_regional_centre.xlsx` avec les vrais noms ; unique dans l'archive (`deja` est
+ * complété, doublon → `_2`). Un palier absent est simplement omis.
  */
 export function nomFichierCentre(chemin: Chemin, deja: Set<string>): string {
   const base =
@@ -282,9 +287,9 @@ export function nomFichierCentre(chemin: Chemin, deja: Set<string>): string {
       .map((p) => segmentFichier(chemin[p]?.name))
       .filter(Boolean)
       .join('_')
-      .slice(0, 180) || 'CENTRE';
+      .slice(0, 180) || 'centre';
   let candidat = base;
-  for (let i = 2; deja.has(`${candidat}.xlsx`.toLowerCase()); i++) candidat = `${base} (${i})`;
+  for (let i = 2; deja.has(`${candidat}.xlsx`.toLowerCase()); i++) candidat = `${base}_${i}`;
   const nom = `${candidat}.xlsx`;
   deja.add(nom.toLowerCase());
   return nom;

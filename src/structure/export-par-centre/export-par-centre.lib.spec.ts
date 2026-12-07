@@ -132,17 +132,22 @@ describe('export par centre - noms', () => {
     for (const v of deja) expect(v.length).toBeLessThanOrEqual(31);
   });
 
-  it('nom de fichier : REGION_CENTRE REGIONAL_CENTRE.xlsx, vrais noms, unique', () => {
+  it('nom de fichier : minuscules, espaces → _, sans parenthèses, unique', () => {
     const deja = new Set<string>();
     const chemin = cheminDe('c1', arbre);
-    expect(nomFichierCentre(chemin, deja)).toBe('JUSTICE_CENTRE REGIONAL 1_ENDURANCE.xlsx');
-    expect(nomFichierCentre(chemin, deja)).toBe('JUSTICE_CENTRE REGIONAL 1_ENDURANCE (2).xlsx');
+    expect(nomFichierCentre(chemin, deja)).toBe('justice_centre_regional_1_endurance.xlsx');
+    expect(nomFichierCentre(chemin, deja)).toBe('justice_centre_regional_1_endurance_2.xlsx');
     const bizarre = construireArbre([
       n('r', 'A/B', 'REGION', null),
-      n('cr', 'CENTRE  REGIONAL 3(JUS)', 'CENTRE_REGIONAL', 'r'),
+      n('cr', 'CENTRE  REGIONAL 1 (CITADELLE DE LA PAIX)', 'CENTRE_REGIONAL', 'r'),
       n('c', 'GRAND VŒU?', 'CENTRE', 'cr'),
     ]);
-    expect(nomFichierCentre(cheminDe('c', bizarre), deja)).toBe('A B_CENTRE REGIONAL 3(JUS)_GRAND VŒU.xlsx');
+    expect(nomFichierCentre(cheminDe('c', bizarre), deja)).toBe(
+      'a_b_centre_regional_1_citadelle_de_la_paix_grand_vœu.xlsx',
+    );
+    const r3 = construireArbre([n('r', 'JUSTICE', 'REGION', null), n('cr', 'CENTRE  REGIONAL 3(JUS)', 'CENTRE_REGIONAL', 'r'), n('c', 'COURANT PUR', 'CENTRE', 'cr')]);
+    expect(nomFichierCentre(cheminDe('c', r3), deja)).toBe('justice_centre_regional_3_jus_courant_pur.xlsx');
+    for (const f of deja) expect(f).toMatch(/^[^A-Z ()]+$/);
   });
 });
 
