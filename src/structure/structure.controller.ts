@@ -33,6 +33,7 @@ import { ReferentialRead } from 'src/auth/decorators/referential-read.decorator'
 import { MemberStatsFilters, PaginationMemberParams, StructureTreeService } from './structure-tree.service';
 import { StructureTreeNodeDto } from './dto/tree.dto';
 import { StructurePaginationQueryDto } from './dto/structure-pagination-query.dto';
+import { ExportParCentreService } from './export-par-centre/export-par-centre.service';
 
 @ApiTags('Structures')
 @Controller('structure')
@@ -44,6 +45,7 @@ import { StructurePaginationQueryDto } from './dto/structure-pagination-query.dt
 export class StructureController {
   constructor(private readonly structureService: StructureService,
     private readonly structureTreeService:StructureTreeService,
+    private readonly exportParCentreService: ExportParCentreService,
   ) {}
 
   /**
@@ -262,6 +264,22 @@ async queueMembersExport(
     filterParams,
     user.uuid,
     this.buildPerimeter(req),
+  );
+}
+
+// **Export des membres par centre, en un clic** (2026-12-07) : une archive ZIP avec un classeur
+// par centre (`REGION_CENTRE REGIONAL_CENTRE.xlsx`, une feuille par chapitre, toutes les
+// informations du membre, UUID en dernière colonne) et `RECAPITULATIF.xlsx`. Job asynchrone,
+// suivi et téléchargé dans « Mes exports ». Même droit que l'export des membres (même nature de
+// données) ; périmètre : toute l'organisation pour un admin, sinon le sous-arbre de son périmètre.
+@Post('export/members-by-centre')
+@RequirePermissions('dashboard_exporter_donnees_globales_tableau_bord')
+@ApiOperation({ summary: "Lancer l'export des membres par centre (ZIP : un Excel par centre + récapitulatif)" })
+async queueMembersByCentreExport(@Req() req) {
+  const perimetre = this.buildPerimeter(req);
+  return this.exportParCentreService.lancer(
+    req.user.uuid,
+    perimetre.isAdmin ? null : perimetre.allowedRootUuids,
   );
 }
 

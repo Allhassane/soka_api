@@ -989,6 +989,20 @@ services) : abonnements et dons.
   `sql/` et `soka_db.sql` ne sont pas dans le graphe.
 - **Export lourds via Bull** : les exports Excel passent par des jobs asynchrones
   (`export-async`), pas en synchrone dans la requête HTTP.
+- **📦 Export des membres PAR CENTRE : une archive ZIP, pas un .xlsx** (2026-12-07,
+  `structure/export-par-centre/`). `POST /structure/export/members-by-centre` crée un job
+  `members_by_centre` ; l'archive contient un classeur par centre (`REGION_CENTRE REGIONAL_CENTRE.xlsx`,
+  une feuille par chapitre) et `RECAPITULATIF.xlsx`. Règles pures dans `export-par-centre.lib.ts`
+  (testées), lecture + écriture dans le service.
+  - Le téléchargement passe par `/payments/async-exports/download/:id`, dont le type MIME suit
+    l'extension (`.zip` → `application/zip`) : un nouvel export non-xlsx doit garder cette règle.
+  - 🚨 **Aucun membre ne disparaît** : rattaché au centre → feuille « Rattachés au centre » ; sans
+    centre au-dessus → `SANS_CENTRE.xlsx`. Somme du récapitulatif = membres exportés (testé).
+  - Colonnes = toutes celles de `members`, en-têtes et formats (`JJ/MM/AAAA`, OUI/NON) du format
+    d'import `CANON`, **UUID en dernière colonne** (clé d'une future mise à jour par ré-import) :
+    ajouter une colonne à `members` ⇒ l'ajouter ici aussi.
+  - Référentiels lus à part et résolus en mémoire, arbre remonté par `parent_uuid` (pas de jointure
+    SQL, pas de `structure_closure`).
 - **🔗 Rapport public par lien à clé : `GET /api/rapports/effectifs-abonnements?cle=…`**
   (2026-08-27, `src/reports/`). Rend en **JSON brut** la pyramide Région > Centre régional > Centre >
   Chapitre avec, à chaque niveau, abonnés distincts / abonnements (somme des quantités) / membres,

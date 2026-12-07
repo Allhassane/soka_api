@@ -1917,7 +1917,10 @@ async findTransactionsForSubGroupsExport(
     return {
       buffer,
       filename: job.file_name,
-      mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      // L'export des membres par centre est une archive ZIP (plusieurs classeurs).
+      mimeType: /\.zip$/i.test(job.file_name ?? '')
+        ? 'application/zip'
+        : 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
     };
   }
 

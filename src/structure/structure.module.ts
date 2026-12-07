@@ -13,6 +13,7 @@ import { MemberResponsibilityEntity } from 'src/member-responsibility/entities/m
 import { ResponsibilityEntity } from 'src/responsibilities/entities/responsibility.entity';
 import { AuthService } from 'src/auth/auth.service';
 import { ExportJobModule } from 'src/export-async/export-job.module';
+import { ExportParCentreService } from './export-par-centre/export-par-centre.service';
 
 @Module({
   imports: [
@@ -24,7 +25,7 @@ import { ExportJobModule } from 'src/export-async/export-job.module';
     forwardRef(() => ExportJobModule),
   ],
   controllers: [StructureController],
-  providers: [StructureService,StructureTreeService],
+  providers: [StructureService,StructureTreeService,ExportParCentreService],
   exports: [StructureService,StructureTreeService]
 })
 export class StructureModule {}
