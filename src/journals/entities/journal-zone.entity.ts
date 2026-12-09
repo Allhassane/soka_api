@@ -15,6 +15,7 @@ import {
 import { v4 as uuidv4 } from 'uuid';
 import { JournalDestinationEntity } from './journal-destination.entity';
 import { JournalZoneCityEntity } from './journal-zone-city.entity';
+import { JournalZoneStructureEntity } from './journal-zone-structure.entity';
 
 /**
  * Zone de distribution du journal.
@@ -41,7 +42,11 @@ export class JournalZoneEntity extends DateTimeEntity {
   @Column({ type: 'varchar', length: 191 })
   name: string;
 
-  /** Structure organisationnelle éventuellement liée à la zone */
+  /**
+   * « Région » affichée pour la zone (structure OU ville). Libellé uniquement dès que
+   * la zone déclare des structures racines (`zoneStructures`) ; sinon, s'il désigne
+   * une structure, il sert encore de racine unique (compatibilité).
+   */
   @Column({ type: 'char', length: 36, nullable: true })
   structure_uuid: string | null;
 
@@ -78,4 +83,8 @@ export class JournalZoneEntity extends DateTimeEntity {
   /** Villes (référentiel cities) couvertes par la zone */
   @OneToMany(() => JournalZoneCityEntity, (zc) => zc.zone)
   zoneCities: JournalZoneCityEntity[];
+
+  /** Structures racines (centres, chapitres...) dont les abonnés relèvent de la zone */
+  @OneToMany(() => JournalZoneStructureEntity, (zs) => zs.zone)
+  zoneStructures: JournalZoneStructureEntity[];
 }

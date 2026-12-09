@@ -13,6 +13,8 @@ import {
 import { JournalEditionEntity } from './entities/journal-edition.entity';
 import { JournalZoneEntity } from './entities/journal-zone.entity';
 import { JournalZoneCityEntity } from './entities/journal-zone-city.entity';
+import { JournalZoneStructureEntity } from './entities/journal-zone-structure.entity';
+import { buildZoneResolver, ZoneResolver } from './zone-assignment';
 import { LogActivitiesService } from '../log-activities/log-activities.service';
 import { User } from '../users/entities/user.entity';
 import { MemberEntity } from 'src/members/entities/member.entity';
@@ -56,6 +58,8 @@ export class JournalDistributionService {
     private readonly zoneRepo: Repository<JournalZoneEntity>,
     @InjectRepository(JournalZoneCityEntity)
     private readonly zoneCityRepo: Repository<JournalZoneCityEntity>,
+    @InjectRepository(JournalZoneStructureEntity)
+    private readonly zoneStructureRepo: Repository<JournalZoneStructureEntity>,
     @InjectRepository(MemberEntity)
     private readonly memberRepo: Repository<MemberEntity>,
     @InjectRepository(CityEntity)
@@ -632,9 +636,40 @@ export class JournalDistributionService {
   }
 
   /**
+   * Charge les rattachements de zones (structures racines + villes) et l'arbre des
+   * structures, puis construit le résolveur partagé « abonné -> zone ».
+   * Requêtes mono-table uniquement (collation-safe).
+   */
+  private async loadZoneResolver(
+    zones?: JournalZoneEntity[],
+  ): Promise<ZoneResolver> {
+    const activeZones = zones ?? (await this.zoneRepo.find());
+    const [zoneStructures, zoneCities, structures] = await Promise.all([
+      this.zoneStructureRepo.find({ select: ['zone_uuid', 'structure_uuid'] }),
+      this.zoneCityRepo.find({ select: ['zone_uuid', 'city_uuid'] }),
+      this.structureRepo.find({ select: ['uuid', 'parent_uuid'] }),
+    ]);
+    return buildZoneResolver({
+      zones: activeZones.map((z) => ({
+        uuid: z.uuid,
+        number: z.number,
+        structure_uuid: z.structure_uuid,
+      })),
+      zoneStructures,
+      zoneCities,
+      structures: structures.map((s) => ({
+        uuid: s.uuid,
+        parent_uuid:
+          (s as unknown as { parent_uuid: string | null }).parent_uuid ?? null,
+      })),
+    });
+  }
+
+  /**
    * Calcule le besoin par zone d'une édition À PARTIR DES ABONNEMENTS :
    *  - somme des quantités payées (statut SUCCESS/COMPLETED) de la campagne liée ;
-   *  - chaque abonné est rattaché à sa zone via members.city_uuid ∈ villes de la zone.
+   *  - chaque abonné est rattaché à UNE zone par `buildZoneResolver` (zone-assignment.ts) :
+   *    structure racine la plus proche d'abord, ville du membre en secours.
    * Agrégation 100 % en mémoire (aucun JOIN inter-tables → insensible aux collations).
    */
   async computeNeedsByZone(edition_uuid: string, admin_uuid: string) {
@@ -680,71 +715,14 @@ export class JournalDistributionService {
       }
     }
 
-    // 3) Ville -> zone (table de liaison, volume modeste)
-    const zoneCities = await this.zoneCityRepo.find();
-    const cityToZone = new Map<string, string>();
-    for (const zc of zoneCities) cityToZone.set(zc.city_uuid, zc.zone_uuid);
-
-    // 4) Métadonnées des zones (entité complète pour enrichir la répartition)
+    // 3) Zones actives + rattachements (structures racines, puis villes en secours).
     const zones = await this.zoneRepo.find();
     const zoneMeta = new Map(zones.map((z) => [z.uuid, z]));
+    const resolver = await this.loadZoneResolver(zones);
+    const cityCount = resolver.cityCountByZone;
+    const structureCount = resolver.structureCountByZone;
 
-    // Nombre de villes desservies par zone
-    const cityCount = new Map<string, number>();
-    for (const zc of zoneCities) {
-      cityCount.set(zc.zone_uuid, (cityCount.get(zc.zone_uuid) ?? 0) + 1);
-    }
-
-    // 4bis) Rattachement par STRUCTURE (+ sous-arbre). Chaque zone configurée
-    // sur une vraie structure devient une « racine » ; un abonné est rattaché à
-    // la zone dont la racine est l'ancêtre le PLUS PROCHE de sa structure
-    // (remontée via parent_uuid). Ce signal est PRIORITAIRE sur la ville :
-    // il est précis (règle le cas d'une ville comme Abidjan couvrant plusieurs
-    // zones) et garantit un rattachement unique par abonné.
-    const allStructures = await this.structureRepo.find({
-      select: ['uuid', 'parent_uuid'],
-    });
-    const validStructSet = new Set(allStructures.map((s) => s.uuid));
-    const parentOf = new Map<string, string | null>();
-    for (const s of allStructures) {
-      parentOf.set(
-        s.uuid,
-        (s as unknown as { parent_uuid: string | null }).parent_uuid ?? null,
-      );
-    }
-    const rootToZone = new Map<string, string>();
-    for (const z of zones) {
-      const su = (z as unknown as { structure_uuid: string | null }).structure_uuid;
-      if (su && validStructSet.has(su) && !rootToZone.has(su)) {
-        rootToZone.set(su, z.uuid);
-      }
-    }
-    const zoneForStructMemo = new Map<string, string | null>();
-    const zoneForStruct = (su: string | null): string | null => {
-      if (!su) return null;
-      const cached = zoneForStructMemo.get(su);
-      if (cached !== undefined) return cached;
-      const path: string[] = [];
-      let cur: string | null = su;
-      let found: string | null = null;
-      const guard = new Set<string>();
-      while (cur && !guard.has(cur)) {
-        guard.add(cur);
-        path.push(cur);
-        const zu = rootToZone.get(cur);
-        if (zu) {
-          found = zu;
-          break;
-        }
-        cur = parentOf.get(cur) ?? null;
-      }
-      for (const p of path) {
-        if (!zoneForStructMemo.has(p)) zoneForStructMemo.set(p, found);
-      }
-      return found;
-    };
-
-    // 5) Agrégation par zone - 1 abonné = 1 zone (structure d'abord, ville en secours)
+    // 4) Agrégation par zone - 1 abonné = 1 zone (structure d'abord, ville en secours)
     const perZone = new Map<string, number>();
     const perZoneSource = new Map<
       string,
@@ -755,31 +733,25 @@ export class JournalDistributionService {
     let assignedByCity = 0;
     for (const p of payments) {
       const qty = p.quantity ?? 0;
-      // 1) Structure (+ sous-arbre) - prioritaire.
-      let zoneUuid: string | undefined =
-        zoneForStruct(memberStruct.get(p.beneficiary_uuid) ?? null) ?? undefined;
-      let bySource: 'structure' | 'city' = 'structure';
-      // 2) Ville - en secours seulement.
-      if (!zoneUuid) {
-        const city = memberCity.get(p.beneficiary_uuid);
-        zoneUuid = city ? cityToZone.get(city) : undefined;
-        bySource = 'city';
-      }
-      if (zoneUuid) {
-        perZone.set(zoneUuid, (perZone.get(zoneUuid) ?? 0) + qty);
-        const src =
-          perZoneSource.get(zoneUuid) ?? { from_structure: 0, from_city: 0 };
-        if (bySource === 'structure') {
-          src.from_structure += qty;
-          assignedByStructure += qty;
-        } else {
-          src.from_city += qty;
-          assignedByCity += qty;
-        }
-        perZoneSource.set(zoneUuid, src);
-      } else {
+      const hit = resolver.resolve(
+        memberStruct.get(p.beneficiary_uuid) ?? null,
+        memberCity.get(p.beneficiary_uuid) ?? null,
+      );
+      if (!hit) {
         unassigned += qty;
+        continue;
       }
+      perZone.set(hit.zone_uuid, (perZone.get(hit.zone_uuid) ?? 0) + qty);
+      const src =
+        perZoneSource.get(hit.zone_uuid) ?? { from_structure: 0, from_city: 0 };
+      if (hit.source === 'structure') {
+        src.from_structure += qty;
+        assignedByStructure += qty;
+      } else {
+        src.from_city += qty;
+        assignedByCity += qty;
+      }
+      perZoneSource.set(hit.zone_uuid, src);
     }
 
     // 6) Enrichissement : région (structure OU ville) + responsable - sans JOIN.
@@ -841,6 +813,7 @@ export class JournalDistributionService {
             : null,
           responsible_phone: z?.responsible_phone ?? null,
           city_count: cityCount.get(zone_uuid) ?? 0,
+          structure_count: structureCount.get(zone_uuid) ?? 0,
           total_abonnes,
           from_structure: perZoneSource.get(zone_uuid)?.from_structure ?? 0,
           from_city: perZoneSource.get(zone_uuid)?.from_city ?? 0,
@@ -936,7 +909,8 @@ export class JournalDistributionService {
 
   /**
    * Liste NOMINATIVE des abonnés d'une zone pour une édition donnée.
-   * Permet de tracer tout le flow : abonné (paiement payé) → sa ville → cette zone.
+   * Même règle de rattachement que computeNeedsByZone (structure racine puis ville),
+   * pour que la liste et le total de la zone concordent toujours.
    * Agrégation en mémoire + requêtes mono-table In(...) → insensible aux collations.
    */
   async subscribersByZone(
@@ -955,10 +929,13 @@ export class JournalDistributionService {
       );
     }
 
-    // Villes rattachées à la zone
-    const zoneCities = await this.zoneCityRepo.find({ where: { zone_uuid } });
-    const citySet = new Set(zoneCities.map((zc) => zc.city_uuid));
-    if (citySet.size === 0) {
+    // Rattachements de toutes les zones actives (une structure racine d'une autre
+    // zone, plus proche, doit pouvoir « reprendre » un abonné).
+    const resolver = await this.loadZoneResolver();
+    const zoneHasLinks =
+      (resolver.structureCountByZone.get(zone_uuid) ?? 0) > 0 ||
+      (resolver.cityCountByZone.get(zone_uuid) ?? 0) > 0;
+    if (!zoneHasLinks) {
       return { edition_uuid, zone_uuid, count: 0, total: 0, subscribers: [] };
     }
 
@@ -993,7 +970,7 @@ export class JournalDistributionService {
       for (const m of members) memberMap.set(m.uuid, m);
     }
 
-    // Ne garder que les abonnés dont la ville appartient à la zone
+    // Ne garder que les abonnés rattachés à CETTE zone
     const rows: {
       member_uuid: string;
       name: string;
@@ -1002,12 +979,15 @@ export class JournalDistributionService {
       city_uuid: string | null;
       structure_uuid: string | null;
       quantity: number;
+      assigned_by: 'structure' | 'city';
     }[] = [];
     const usedCities = new Set<string>();
     for (const p of payments) {
       const m = memberMap.get(p.beneficiary_uuid);
-      if (!m || !m.city_uuid || !citySet.has(m.city_uuid)) continue;
-      usedCities.add(m.city_uuid);
+      if (!m) continue;
+      const hit = resolver.resolve(m.structure_uuid ?? null, m.city_uuid ?? null);
+      if (!hit || hit.zone_uuid !== zone_uuid) continue;
+      if (m.city_uuid) usedCities.add(m.city_uuid);
       const name = `${m.lastname ?? ''} ${m.firstname ?? ''}`.trim();
       rows.push({
         member_uuid: m.uuid,
@@ -1017,6 +997,7 @@ export class JournalDistributionService {
         city_uuid: m.city_uuid ?? null,
         structure_uuid: m.structure_uuid ?? null,
         quantity: p.quantity ?? 0,
+        assigned_by: hit.source,
       });
     }
 
@@ -1081,10 +1062,28 @@ export class JournalDistributionService {
     if (!edition) throw new NotFoundException('Édition introuvable');
     const editionRef = `N°${edition.number} - ${edition.month}/${edition.year}`;
 
-    // Villes par zone (In-list, collation-safe)
+    // Destinations par zone : structures racines (centres, chapitres) puis villes.
+    // La colonne garde le nom « villes » (contrat du front et des exports Excel).
     const activeZoneUuids = needs.by_zone.map((z) => z.zone_uuid);
     const villesByZone = new Map<string, string[]>();
     if (activeZoneUuids.length) {
+      const zss = await this.zoneStructureRepo.find({
+        where: { zone_uuid: In(activeZoneUuids) },
+      });
+      const structUuids = Array.from(new Set(zss.map((z) => z.structure_uuid)));
+      const structName = new Map<string, string>();
+      if (structUuids.length) {
+        const structs = await this.structureRepo.find({
+          where: { uuid: In(structUuids) },
+          select: ['uuid', 'name'],
+        });
+        for (const s of structs) structName.set(s.uuid, s.name);
+      }
+      for (const zs of zss) {
+        const arr = villesByZone.get(zs.zone_uuid) ?? [];
+        arr.push(structName.get(zs.structure_uuid) ?? zs.structure_uuid);
+        villesByZone.set(zs.zone_uuid, arr);
+      }
       const zcs = await this.zoneCityRepo.find({
         where: { zone_uuid: In(activeZoneUuids) },
       });

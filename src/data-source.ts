@@ -33,7 +33,9 @@ export default new DataSource({
   password: process.env.DB_PASSWORD ?? '',
   database: process.env.DB_NAME ?? 'soka_app',
   entities: ['src/**/*.entity.ts'],
-  migrations: ['src/migrations/*.ts'],
+  // Uniquement les fichiers horodatés : les tests (*.spec.ts) rangés dans ce dossier
+  // seraient sinon chargés par la CLI (« describe is not defined » au migration:run).
+  migrations: ['src/migrations/[0-9]*.ts'],
   // Table de suivi DÉDIÉE : `migrations` existe déjà (héritée de Laravel, schéma incompatible).
   migrationsTableName: 'typeorm_migrations',
   synchronize: false,

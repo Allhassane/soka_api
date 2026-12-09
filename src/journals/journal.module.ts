@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { JournalZoneEntity } from './entities/journal-zone.entity';
 import { JournalZoneCityEntity } from './entities/journal-zone-city.entity';
+import { JournalZoneStructureEntity } from './entities/journal-zone-structure.entity';
 import { JournalDestinationEntity } from './entities/journal-destination.entity';
 import { JournalEditionEntity } from './entities/journal-edition.entity';
 import { JournalDistributionEntity } from './entities/journal-distribution.entity';
@@ -33,6 +34,7 @@ import { NotificationService } from './notifications/notification.service';
     TypeOrmModule.forFeature([
       JournalZoneEntity,
       JournalZoneCityEntity,
+      JournalZoneStructureEntity,
       JournalDestinationEntity,
       JournalEditionEntity,
       JournalDistributionEntity,

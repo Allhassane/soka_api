@@ -24,6 +24,29 @@ Une entrée par session significative, la plus récente en haut.
 
 ---
 
+## 2026-12-02 - Zones du journal : plusieurs structures par zone - module `journals`
+**Contexte :** audit de la configuration des zones (`../AUDIT-ZONES-JOURNAL-2026-12-02.md`) et
+confrontation au fichier papier « 068-AVRIL-2026 PRINTING REPORT » (20 zones, 99 destinations).
+Une zone ne pouvait porter qu'**une** structure : seules 4 zones sur 20 étaient reproductibles, et
+le repli par ville laissait 22 % des exemplaires de l'intérieur sans zone (villages).
+- **Fait :** table `journal_zone_structures` (migration `1784000000000-CreateJournalZoneStructures`,
+  additive, idempotente, reprise de l'ancien `structure_uuid`) + entité `JournalZoneStructureEntity`.
+  DTO zone : `structure_uuids[]`. `JournalZoneService` : synchro des racines, refus 409 d'une
+  structure ou d'une ville déjà dans une autre zone active, renvoi de `structure_uuids` +
+  `structures` (nom, niveau, parent).
+- **Fait :** `zone-assignment.ts` (pur, testé) remplace les trois logiques de rattachement de
+  `JournalDistributionService`. Corrige au passage : (1) `subscribersByZone` filtrait par ville
+  seulement, donc la liste nominative ne concordait pas avec le total de la zone ; (2) les liens
+  d'une zone supprimée captaient encore des abonnés ; (3) une même ville dans deux zones était
+  attribuée selon l'ordre de lecture (désormais : plus petit numéro de zone).
+- **Fait :** rapport d'impression : la colonne « villes » liste d'abord les structures racines.
+- **Vérifié :** 14 tests `zone-assignment.spec.ts`, 5 tests de migration, résolveur rejoué sur le
+  dump `soka_app` avec le découpage 2027 (56 racines) : 7 041 exemplaires sur 7 041 rattachés.
+- **Décision :** pas de contrainte UNIQUE SQL sur `structure_uuid` : une zone supprimée en soft
+  delete garde ses liens (restauration possible), le contrôle est donc applicatif.
+- **TODO :** relier les destinations (`journal_destinations`) aux structures pour calculer le
+  besoin par destination (liste d'impression à 99 lignes, colisage) ; lignes CEP et retardataires.
+
 ## 2026-09-10 — Validation d'un membre : le dossier se prenait lui-même pour un doublon — module `membres`
 **Contexte :** remontée terrain — la signature du **1er niveau (district) passe**, celle du
 **2e niveau (chapitre) échoue** systématiquement sur « *Un dossier en attente de validation porte
@@ -914,3 +937,10 @@ changement se fait **sans aucun contrôle** : l'onglet Organisation de la fiche 
 - **TODO :** confirmer les cardinalités clés (Membre↔Structure↔Responsabilité) ; ranger
   `FIX_500_LISTE_MEMBRES.md` dans ce journal ; installer `graphifyy[sql]` si on veut indexer les
   `.sql`.
+
+## 2026-12-09 - Nouvelle répartition du comité de distribution (17 zones)
+
+- Script : `node scripts/journal-zones-nouvelle-repartition.js` (simulation) puis `--appliquer`.
+- 1 zone = 1 centre régional pris comme racine unique (fichier NOUVELLE_RESTRUCTURATION_DU_COMITE_DISTRIBUITION_REVUE.xlsx).
+- `--appliquer` sauvegarde l'ancienne répartition dans `sql/ancienne-repartition-<horodatage>.sql`, supprime les anciennes zones (archive celles déjà utilisées par une édition terminée), crée les 17 zones et liste les membres actifs non couverts.
+- Refuse si une édition non terminée est déjà distribuée sur l'ancienne répartition (voir `annuler-lancement-distribution.js`).

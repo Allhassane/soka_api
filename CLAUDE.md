@@ -129,9 +129,17 @@ modifier.
 
 ### Journal / publication - `src/journals`
 Sous-système de diffusion d'un journal (édition → zones → réception) :
-- **JournalEditionEntity**, **JournalZoneEntity** / **JournalZoneCityEntity**,
-  **JournalDistributionEntity** (`JournalDistributionStatus`, `NotificationChannel`),
-  **JournalDestinationEntity**, **JournalDistrictReceptionEntity**, **JournalMemberReceptionEntity**.
+- **JournalEditionEntity**, **JournalZoneEntity** / **JournalZoneCityEntity** /
+  **JournalZoneStructureEntity**, **JournalDistributionEntity** (`JournalDistributionStatus`,
+  `NotificationChannel`), **JournalDestinationEntity**, **JournalDistrictReceptionEntity**,
+  **JournalMemberReceptionEntity**.
+- **Rattachement abonné -> zone : une seule implémentation, `journals/zone-assignment.ts`**
+  (`buildZoneResolver`), utilisée par le besoin par zone, la liste nominative et le rapport
+  d'impression. Règle : structure racine la plus proche (`journal_zone_structures`, N par zone)
+  d'abord, ville du membre (`journal_zone_cities`) en secours. `journal_zones.structure_uuid`
+  n'est plus qu'un libellé « Région » dès qu'une zone déclare des racines. Une structure ou une
+  ville ne peut appartenir qu'à **une** zone active (409 dans `JournalZoneService`). **Ne pas
+  réécrire cette règle ailleurs** : deux copies divergent toujours.
 
 ### Permissions & rôles - `src/permission`, `src/role-permission`, `src/roles`, `src/user-roles`, `src/users`
 - **PermissionEntity** - une permission atomique (portée par un `slug`).

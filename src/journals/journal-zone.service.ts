@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
@@ -7,6 +8,8 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { In, Repository } from 'typeorm';
 import { JournalZoneEntity } from './entities/journal-zone.entity';
 import { JournalZoneCityEntity } from './entities/journal-zone-city.entity';
+import { JournalZoneStructureEntity } from './entities/journal-zone-structure.entity';
+import { findTakenElsewhere } from './zone-assignment';
 import { LogActivitiesService } from '../log-activities/log-activities.service';
 import { User } from '../users/entities/user.entity';
 import { MemberEntity } from 'src/members/entities/member.entity';
@@ -25,6 +28,8 @@ export class JournalZoneService {
     private readonly zoneRepo: Repository<JournalZoneEntity>,
     @InjectRepository(JournalZoneCityEntity)
     private readonly zoneCityRepo: Repository<JournalZoneCityEntity>,
+    @InjectRepository(JournalZoneStructureEntity)
+    private readonly zoneStructureRepo: Repository<JournalZoneStructureEntity>,
     @InjectRepository(MemberEntity)
     private readonly memberRepo: Repository<MemberEntity>,
     @InjectRepository(StructureEntity)
@@ -90,18 +95,191 @@ export class JournalZoneService {
   }
 
   /**
-   * Mappe une zone (avec zoneCities chargées) vers la forme renvoyée au front.
-   * On expose uniquement les UUIDs des villes (le front résout les libellés via
-   * son référentiel cities) - évite tout JOIN inter-tables sensible aux collations.
+   * Remplace l'ensemble des structures racines d'une zone par la liste fournie
+   * (même principe que les villes : non fourni => liens inchangés).
+   */
+  private async syncZoneStructures(
+    zone_uuid: string,
+    structure_uuids: string[] | undefined,
+    admin_uuid: string,
+  ) {
+    if (!structure_uuids) return;
+    await this.zoneStructureRepo.delete({ zone_uuid });
+    const unique = Array.from(new Set(structure_uuids.filter(Boolean)));
+    if (unique.length === 0) return;
+    const rows = unique.map((structure_uuid) =>
+      this.zoneStructureRepo.create({ zone_uuid, structure_uuid, admin_uuid }),
+    );
+    await this.zoneStructureRepo.save(rows);
+  }
+
+  /**
+   * Refuse (409) une structure ou une ville déjà rattachée à une AUTRE zone active :
+   * sinon le calcul du besoin attribuerait ses abonnés à une seule des deux zones,
+   * sans que personne ne le voie. Vérifie aussi que les structures existent.
+   * Appelé AVANT toute écriture, pour ne jamais laisser une zone à moitié enregistrée.
+   */
+  private async assertLinksAvailable(
+    zone_uuid: string | null,
+    city_uuids: string[] | undefined,
+    structure_uuids: string[] | undefined,
+  ) {
+    const cities = Array.from(new Set((city_uuids ?? []).filter(Boolean)));
+    const structs = Array.from(new Set((structure_uuids ?? []).filter(Boolean)));
+    if (!cities.length && !structs.length) return;
+
+    const structNames = new Map<string, string>();
+    if (structs.length) {
+      const found = await this.structureRepo.find({
+        where: { uuid: In(structs) },
+        select: ['uuid', 'name'],
+      });
+      for (const s of found) structNames.set(s.uuid, s.name);
+      const missing = structs.filter((u) => !structNames.has(u));
+      if (missing.length) {
+        throw new BadRequestException(
+          `Structure(s) introuvable(s) : ${missing.join(', ')}`,
+        );
+      }
+    }
+
+    const sLinks = structs.length
+      ? await this.zoneStructureRepo.find({
+          where: { structure_uuid: In(structs) },
+        })
+      : [];
+    const cLinks = cities.length
+      ? await this.zoneCityRepo.find({ where: { city_uuid: In(cities) } })
+      : [];
+    const otherZoneUuids = Array.from(
+      new Set(
+        [...sLinks, ...cLinks]
+          .map((l) => l.zone_uuid)
+          .filter((u) => u !== zone_uuid),
+      ),
+    );
+    if (!otherZoneUuids.length) return;
+    // find() exclut les zones supprimées (soft delete) : leurs liens ne bloquent pas.
+    const activeZones = await this.zoneRepo.find({
+      where: { uuid: In(otherZoneUuids) },
+      select: ['uuid', 'number', 'name'],
+    });
+    const active = new Set(activeZones.map((z) => z.uuid));
+    const zoneLabel = new Map(
+      activeZones.map((z) => [z.uuid, `zone ${z.number} (${z.name})`]),
+    );
+
+    const takenS = findTakenElsewhere(
+      structs,
+      sLinks.map((l) => ({ zone_uuid: l.zone_uuid, key: l.structure_uuid })),
+      zone_uuid,
+      active,
+    );
+    const takenC = findTakenElsewhere(
+      cities,
+      cLinks.map((l) => ({ zone_uuid: l.zone_uuid, key: l.city_uuid })),
+      zone_uuid,
+      active,
+    );
+    if (!takenS.size && !takenC.size) return;
+
+    const cityNames = new Map<string, string>();
+    if (takenC.size) {
+      const found = await this.cityRepo.find({
+        where: { uuid: In(Array.from(takenC.keys())) },
+      });
+      for (const c of found) cityNames.set(c.uuid, c.name);
+    }
+    const lines = [
+      ...Array.from(takenS.entries()).map(
+        ([u, z]) =>
+          `la structure « ${structNames.get(u) ?? u} » est déjà dans la ${zoneLabel.get(z)}`,
+      ),
+      ...Array.from(takenC.entries()).map(
+        ([u, z]) =>
+          `la ville « ${cityNames.get(u) ?? u} » est déjà dans la ${zoneLabel.get(z)}`,
+      ),
+    ];
+    throw new ConflictException(`Rattachement impossible : ${lines.join(' ; ')}.`);
+  }
+
+  /**
+   * Libellés des structures racines (nom, niveau, parent) pour l'affichage,
+   * résolus par lot sans JOIN (collation-safe).
+   */
+  private async resolveRootLabels(
+    uuids: string[],
+  ): Promise<
+    Map<string, { uuid: string; name: string; level_name: string | null; parent_name: string | null }>
+  > {
+    const out = new Map<
+      string,
+      { uuid: string; name: string; level_name: string | null; parent_name: string | null }
+    >();
+    const list = Array.from(new Set(uuids.filter(Boolean)));
+    if (!list.length) return out;
+    const rows = await this.structureRepo.find({
+      where: { uuid: In(list) },
+      select: ['uuid', 'name', 'parent_uuid', 'level_uuid'],
+    });
+    const parentUuids = Array.from(
+      new Set(
+        rows
+          .map((s) => (s as { parent_uuid?: string | null }).parent_uuid)
+          .filter(Boolean) as string[],
+      ),
+    );
+    const parents = parentUuids.length
+      ? await this.structureRepo.find({
+          where: { uuid: In(parentUuids) },
+          select: ['uuid', 'name'],
+        })
+      : [];
+    const parentName = new Map(parents.map((p) => [p.uuid, p.name]));
+    const levelRows: { uuid: string; name: string }[] =
+      await this.structureRepo.manager.query('SELECT uuid, name FROM levels');
+    const levelName = new Map(levelRows.map((l) => [l.uuid, l.name]));
+    for (const s of rows) {
+      const p = (s as { parent_uuid?: string | null }).parent_uuid ?? null;
+      const l = (s as { level_uuid?: string | null }).level_uuid ?? null;
+      out.set(s.uuid, {
+        uuid: s.uuid,
+        name: s.name,
+        level_name: l ? (levelName.get(l) ?? null) : null,
+        parent_name: p ? (parentName.get(p) ?? null) : null,
+      });
+    }
+    return out;
+  }
+
+  /**
+   * Mappe une zone (avec zoneCities / zoneStructures chargées) vers la forme renvoyée
+   * au front. Villes : uniquement les UUIDs (le front résout via son référentiel).
+   * Structures : UUIDs + libellés (le référentiel structures n'est pas chargé en entier).
    */
   private mapZone(
     zone: JournalZoneEntity,
     structure_name: string | null = null,
+    rootLabels?: Map<
+      string,
+      { uuid: string; name: string; level_name: string | null; parent_name: string | null }
+    >,
   ) {
     const zoneCities = zone.zoneCities ?? [];
+    const zoneStructures = zone.zoneStructures ?? [];
     return {
       ...zone,
       city_uuids: zoneCities.map((zc) => zc.city_uuid),
+      structure_uuids: zoneStructures.map((zs) => zs.structure_uuid),
+      structures: zoneStructures.map(
+        (zs) =>
+          rootLabels?.get(zs.structure_uuid) ?? {
+            uuid: zs.structure_uuid,
+            name: zs.structure_uuid,
+            level_name: null,
+            parent_name: null,
+          },
+      ),
       structure_name: structure_name ?? zone.structure?.name ?? null,
       responsible_member_name: zone.responsible
         ? `${zone.responsible.lastname ?? ''} ${zone.responsible.firstname ?? ''}`.trim()
@@ -138,6 +316,7 @@ export class JournalZoneService {
     const [data, total] = await this.zoneRepo
       .createQueryBuilder('zone')
       .leftJoinAndSelect('zone.zoneCities', 'zoneCities')
+      .leftJoinAndSelect('zone.zoneStructures', 'zoneStructures')
       .orderBy('zone.number', 'ASC')
       .skip((page - 1) * limit)
       .take(limit)
@@ -183,9 +362,13 @@ export class JournalZoneService {
       }
     }
 
+    const rootLabels = await this.resolveRootLabels(
+      data.flatMap((z) => (z.zoneStructures ?? []).map((zs) => zs.structure_uuid)),
+    );
+
     return {
       data: data.map((z) =>
-        this.mapZone(z, nameMap.get(z.structure_uuid ?? '') ?? null),
+        this.mapZone(z, nameMap.get(z.structure_uuid ?? '') ?? null, rootLabels),
       ),
       meta: buildPaginationMeta({ total, page, perPage: limit }),
     };
@@ -195,7 +378,7 @@ export class JournalZoneService {
     const admin = await this.getAdmin(admin_uuid);
     const zone = await this.zoneRepo.findOne({
       where: { uuid },
-      relations: ['destinations', 'zoneCities'],
+      relations: ['destinations', 'zoneCities', 'zoneStructures'],
     });
     if (!zone) {
       throw new NotFoundException('Aucune zone trouvée');
@@ -212,7 +395,10 @@ export class JournalZoneService {
       `Consultation de la zone "${zone.name}"`,
     );
     const structure_name = await this.resolveStructureName(zone.structure_uuid);
-    return this.mapZone(zone, structure_name);
+    const rootLabels = await this.resolveRootLabels(
+      (zone.zoneStructures ?? []).map((zs) => zs.structure_uuid),
+    );
+    return this.mapZone(zone, structure_name, rootLabels);
   }
 
   async store(payload: CreateJournalZoneDto, admin_uuid: string) {
@@ -232,7 +418,8 @@ export class JournalZoneService {
       performed_at: new Date(),
     };
 
-    const { city_uuids, ...zonePayload } = payload;
+    const { city_uuids, structure_uuids, ...zonePayload } = payload;
+    await this.assertLinksAvailable(null, city_uuids, structure_uuids);
     const { responsible_phone, responsible_phone_whatsapp } =
       await this.resolveResponsiblePhones(zonePayload);
     const zone = this.zoneRepo.create({
@@ -245,6 +432,7 @@ export class JournalZoneService {
     });
     const saved = await this.zoneRepo.save(zone);
     await this.syncZoneCities(saved.uuid, city_uuids, admin_uuid);
+    await this.syncZoneStructures(saved.uuid, structure_uuids, admin_uuid);
 
     await this.logService.logAction(
       'journal-zone-store',
@@ -255,13 +443,19 @@ export class JournalZoneService {
     saved.zoneCities = await this.zoneCityRepo.find({
       where: { zone_uuid: saved.uuid },
     });
+    saved.zoneStructures = await this.zoneStructureRepo.find({
+      where: { zone_uuid: saved.uuid },
+    });
     if (saved.responsible_member_uuid) {
       saved.responsible = await this.memberRepo.findOne({
         where: { uuid: saved.responsible_member_uuid },
       });
     }
     const structure_name = await this.resolveStructureName(saved.structure_uuid);
-    return this.mapZone(saved, structure_name);
+    const rootLabels = await this.resolveRootLabels(
+      saved.zoneStructures.map((zs) => zs.structure_uuid),
+    );
+    return this.mapZone(saved, structure_name, rootLabels);
   }
 
   async update(uuid: string, payload: UpdateJournalZoneDto, admin_uuid: string) {
@@ -271,7 +465,8 @@ export class JournalZoneService {
       throw new NotFoundException('Zone introuvable');
     }
 
-    const { city_uuids, ...zonePayload } = payload;
+    const { city_uuids, structure_uuids, ...zonePayload } = payload;
+    await this.assertLinksAvailable(zone.uuid, city_uuids, structure_uuids);
     // Hydrate le téléphone du responsable depuis le membre (re)sélectionné,
     // sans jamais écraser une valeur déjà saisie.
     if (zonePayload.responsible_member_uuid) {
@@ -310,6 +505,7 @@ export class JournalZoneService {
 
     const updated = await this.zoneRepo.save(zone);
     await this.syncZoneCities(updated.uuid, city_uuids, admin_uuid);
+    await this.syncZoneStructures(updated.uuid, structure_uuids, admin_uuid);
     await this.logService.logAction(
       'journal-zone-update',
       admin.id,
@@ -319,13 +515,19 @@ export class JournalZoneService {
     updated.zoneCities = await this.zoneCityRepo.find({
       where: { zone_uuid: updated.uuid },
     });
+    updated.zoneStructures = await this.zoneStructureRepo.find({
+      where: { zone_uuid: updated.uuid },
+    });
     if (updated.responsible_member_uuid) {
       updated.responsible = await this.memberRepo.findOne({
         where: { uuid: updated.responsible_member_uuid },
       });
     }
     const structure_name = await this.resolveStructureName(updated.structure_uuid);
-    return this.mapZone(updated, structure_name);
+    const rootLabels = await this.resolveRootLabels(
+      updated.zoneStructures.map((zs) => zs.structure_uuid),
+    );
+    return this.mapZone(updated, structure_name, rootLabels);
   }
 
   async delete(uuid: string, admin_uuid: string) {

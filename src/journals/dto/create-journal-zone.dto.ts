@@ -57,4 +57,14 @@ export class CreateJournalZoneDto {
   @IsArray()
   @IsUUID('all', { each: true })
   city_uuids?: string[];
+
+  @ApiPropertyOptional({
+    description:
+      'UUIDs des structures racines (centres, chapitres...) de la zone. Un abonné va dans la zone dont une racine est l’ancêtre le plus proche de sa structure. Une structure ne peut appartenir qu’à une seule zone.',
+    type: [String],
+  })
+  @IsOptional()
+  @IsArray()
+  @IsUUID('all', { each: true })
+  structure_uuids?: string[];
 }
